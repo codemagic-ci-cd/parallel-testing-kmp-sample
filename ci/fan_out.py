@@ -25,6 +25,7 @@ Python 3 standard library only.
 
 import argparse
 import glob
+import io
 import json
 import os
 import re
@@ -35,6 +36,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+import zipfile
 
 API = os.environ.get("CODEMAGIC_API_URL", "https://codemagic.io/api/v3")
 STATE_FILE = os.path.join(os.environ.get("CM_BUILD_DIR", "."), ".fan-out", "state.json")
@@ -94,6 +96,35 @@ def cancel(build_id):
 
 def build_url(app_id, build_id):
     return f"https://codemagic.io/app/{app_id}/build/{build_id}"
+
+
+def download_matching(artifact, pattern, target_dir):
+    """Download an artifact and return the local files whose names match pattern.
+
+    Codemagic packs the files a workflow's artifact globs match into one
+    <app>_<n>_artifacts.zip, so zip artifacts are opened and searched too.
+    """
+    status, payload = request("GET", artifact["short_lived_download_url"], raw=True)
+    if status != 200:
+        raise RuntimeError(f"downloading {artifact['name']} failed with HTTP {status}")
+    os.makedirs(target_dir, exist_ok=True)
+    found = []
+    if artifact["name"].endswith(".zip"):
+        archive = zipfile.ZipFile(io.BytesIO(payload))
+        for member in archive.namelist():
+            if member.endswith("/") or not pattern.search(os.path.basename(member)):
+                continue
+            # Flatten the member's path so files from different folders don't collide.
+            target = os.path.join(target_dir, member.strip("/").replace("/", "__"))
+            with open(target, "wb") as f:
+                f.write(archive.read(member))
+            found.append(target)
+    elif pattern.search(artifact["name"]):
+        target = os.path.join(target_dir, os.path.basename(artifact["name"]))
+        with open(target, "wb") as f:
+            f.write(payload)
+        found.append(target)
+    return found
 
 
 def load_plan(path):
@@ -190,14 +221,11 @@ def last_report(args):
             continue
         build = resp["data"][0]
         for artifact in build.get("artifacts", []):
-            if pattern.search(artifact["name"]):
-                status, payload = request("GET", artifact["short_lived_download_url"], raw=True)
-                if status == 200:
-                    os.makedirs(os.path.dirname(args.output) or ".", exist_ok=True)
-                    with open(args.output, "wb") as f:
-                        f.write(payload)
-                    log(f"Using timings from build {build['id']} on {branch}")
-                    return
+            files = download_matching(artifact, pattern, os.path.dirname(args.output) or ".")
+            if files:
+                os.replace(files[0], args.output)
+                log(f"Using timings from build {build['id']} on {branch}")
+                return
     log("No earlier passing run with a merged report; no timings used")
 
 
@@ -308,17 +336,10 @@ def wait(args):
         if build["status"] != "finished":
             problems.append(f"{name}: ended with status '{build['status']}' ({build_url(app_id, build_id)})")
         for artifact in build.get("artifacts", []):
-            if not pattern.search(artifact["name"]):
-                continue
-            target = os.path.join(args.download_dir, name, os.path.basename(artifact["name"]))
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            status, payload = request("GET", artifact["short_lived_download_url"], raw=True)
-            if status != 200:
-                problems.append(f"{name}: downloading {artifact['name']} failed with HTTP {status}")
-                continue
-            with open(target, "wb") as f:
-                f.write(payload)
-            sources[name].append(target)
+            try:
+                sources[name] += download_matching(artifact, pattern, os.path.join(args.download_dir, name))
+            except RuntimeError as err:
+                problems.append(f"{name}: {err}")
         if not sources[name]:
             problems.append(f"{name}: no JUnit artifact matching '{args.artifact_pattern}'")
 
@@ -366,7 +387,7 @@ def main():
                         help="label for the coordinator's own results in the merged report")
     p_wait.add_argument("--output", required=True, help="path of the merged JUnit file")
     p_wait.add_argument("--artifact-pattern", default=r"\.xml$",
-                        help="regex matching the JUnit artifact names of child builds")
+                        help="regex matching the names of the JUnit files in child artifacts")
     p_wait.add_argument("--download-dir", default="fan-out-results")
     p_wait.add_argument("--timeout", type=int, default=int(os.environ.get("FAN_OUT_TIMEOUT", "3600")),
                         help="seconds from start until unfinished children are canceled")
