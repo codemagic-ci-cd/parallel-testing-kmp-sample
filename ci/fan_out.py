@@ -29,7 +29,6 @@ import io
 import json
 import os
 import re
-import signal
 import sys
 import time
 import urllib.error
@@ -290,13 +289,6 @@ def wait(args):
         log(f"{reason}: canceling {len(pending)} unfinished child build(s)")
         for build_id, child in pending.items():
             log(f"  {child['name']}: {'canceled' if cancel(build_id) else 'cancel request failed'}")
-
-    def on_signal(signum, _frame):
-        cancel_pending(f"Coordinator received signal {signum}")
-        sys.exit(1)
-
-    signal.signal(signal.SIGTERM, on_signal)
-    signal.signal(signal.SIGINT, on_signal)
 
     log(f"Waiting for {len(pending)} child build(s), timeout {args.timeout}s")
     while pending:
