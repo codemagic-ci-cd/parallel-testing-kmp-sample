@@ -99,7 +99,7 @@ def build_url(app_id, build_id):
 def load_plan(path):
     with open(path) as f:
         plan = json.load(f)
-    children = list(plan.get("children", []))
+    children = [{"priority": plan.get("priority"), **child} for child in plan.get("children", [])]
     if "shards" in plan:
         # Shorthand: shard 0 runs in the coordinator, children get 1..N-1.
         total = int(plan["shards"])
@@ -108,6 +108,7 @@ def load_plan(path):
                 "name": f"shard-{index}",
                 "workflow_id": plan["workflow_id"],
                 "instance_type": plan.get("instance_type"),
+                "priority": plan.get("priority"),
                 "variables": {"SHARD_INDEX": str(index), "SHARD_TOTAL": str(total),
                               **plan.get("variables", {})},
             })
@@ -148,6 +149,9 @@ def start(args):
             }
             if child.get("instance_type"):
                 body["instance_type"] = child["instance_type"]
+            if child.get("priority") is not None:
+                # Children start ahead of newly queued builds with a lower priority.
+                body["priority"] = child["priority"]
             status, resp = request("POST", f"/apps/{app_id}/builds", body)
             if status != 202:
                 raise RuntimeError(f"Starting {child['name']} failed: HTTP {status} {resp}")
