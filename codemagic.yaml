@@ -1,0 +1,86 @@
+workflows:
+  # --- SINGLE MACHINE ---
+  # Android and iOS tests one after the other on a Mac. Simple, but the total
+  # time is the sum of both platforms.
+  kmp-tests-single-machine:
+    name: KMP tests (single machine)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      java: 21
+      xcode: latest
+    cache:
+      cache_paths:
+        - $HOME/.gradle/caches
+        - $HOME/.konan
+    scripts:
+      - name: Test Android and iOS
+        script: |
+          ./gradlew :shared:testAndroidHostTest :shared:iosSimulatorArm64Test --continue
+        test_report: shared/build/test-results/**/*.xml
+
+  # --- COORDINATOR ---
+  # Runs on Linux: starts the iOS tests on a Mac, runs the Android tests
+  # itself, then merges both results into one report.
+  kmp-tests:
+    name: KMP tests (Android + iOS in parallel)
+    instance_type: linux_x2
+    max_build_duration: 60
+    environment:
+      java: 21
+      groups:
+        - codemagic_api # CODEMAGIC_API_TOKEN
+      vars:
+        FAN_OUT_TIMEOUT: 2400 # cancel the iOS build if it runs longer than 40 minutes
+    cache:
+      cache_paths:
+        - $HOME/.gradle/caches
+    triggering:
+      events:
+        - push
+        - pull_request
+      branch_patterns:
+        - pattern: '*'
+          include: true
+    scripts:
+      - name: Start iOS test build
+        script: python3 ci/fan_out.py start --plan ci/fan-out-plan.json
+      - name: Run Android tests on this machine
+        script: ci/run_platform_tests.sh android
+        # Keep going so the wait step always runs and reports every failure.
+        ignore_failure: true
+      - name: Wait for iOS tests and merge results
+        script: |
+          python3 ci/fan_out.py wait \
+            --local-name android \
+            --local-results "test-results/android/*.xml" \
+            --output test-results/merged/fan-out-merged.xml
+        test_report: test-results/merged/fan-out-merged.xml
+    artifacts:
+      - test-results/merged/fan-out-merged.xml
+
+  # --- PLATFORM TESTS ---
+  # One workflow for both platforms. The coordinator starts it through the
+  # REST API with PLATFORM=ios and instance_type mac_mini_m2, overriding the
+  # Linux defaults below.
+  kmp-platform-tests:
+    name: KMP platform tests
+    instance_type: linux_x2
+    max_build_duration: 45
+    environment:
+      java: 21
+      xcode: latest
+      vars:
+        PLATFORM: android
+    cache:
+      cache_paths:
+        - $HOME/.gradle/caches
+        - $HOME/.konan
+    scripts:
+      - name: Check out the coordinator's commit
+        script: ci/checkout_commit.sh
+      - name: Run tests
+        script: ci/run_platform_tests.sh "$PLATFORM"
+        test_report: test-results/*/*.xml
+    artifacts:
+      - test-results/*/*.xml

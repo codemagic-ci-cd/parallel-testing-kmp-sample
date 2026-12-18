@@ -1,0 +1,10 @@
+{
+  "children": [
+    {
+      "name": "ios",
+      "workflow_id": "kmp-platform-tests",
+      "instance_type": "mac_mini_m2",
+      "variables": { "PLATFORM": "ios" }
+    }
+  ]
+}
