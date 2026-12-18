@@ -87,3 +87,17 @@ workflows:
         test_report: test-results/*/*.xml
     artifacts:
       - test-results/*/*.xml
+
+  # --- VERIFICATION ONLY ---
+  # Checks whether `when: changeset` applies to builds started through the API.
+  changeset-check:
+    name: Changeset check
+    instance_type: linux_x2
+    max_build_duration: 10
+    when:
+      changeset:
+        includes:
+          - 'shared/'
+    scripts:
+      - name: Report
+        script: echo "commit=$CM_COMMIT previous=$CM_PREVIOUS_COMMIT trigger=$CM_TRIGGER_SOURCE"
