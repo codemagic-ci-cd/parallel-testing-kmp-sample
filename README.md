@@ -28,3 +28,5 @@ Companion to the Codemagic docs page on fan-out / fan-in builds.
 `FAIL_ONE_TEST=true` (forwarded to the iOS build with
 `FAN_OUT_FORWARD_VARS=FAIL_ONE_TEST`) makes one common test fail on both
 platforms, to check failure reporting.
+
+<!-- Branch used to check which status checks a pull request gets. Safe to delete. -->
