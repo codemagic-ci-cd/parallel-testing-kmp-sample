@@ -12,11 +12,17 @@ Usage (from codemagic.yaml):
     python3 ci/fan_out.py wait --local-results "test-results/*.xml" \
         --output test-results/merged/junit.xml
 
+In each child workflow, as the first step:
+
+    python3 ci/fan_out.py watch-parent
+
 Environment:
     CODEMAGIC_API_TOKEN   Codemagic API token (store it as a secret)
     CM_PROJECT_ID         Set by Codemagic. Children are started in the same app.
     CM_BRANCH / CM_TAG    Set by Codemagic. Children are started from the same ref.
     CM_COMMIT             Set by Codemagic. Passed to children as FAN_OUT_COMMIT.
+    CM_BUILD_ID           Set by Codemagic. In a child, the build that watch-parent
+                          cancels when the coordinator stops.
     FAN_OUT_FORWARD_VARS  Optional. Comma-separated names of variables to copy
                           from the coordinator to every child build.
 
@@ -355,6 +361,59 @@ def wait(args):
     log("\nAll child builds finished and all tests passed.")
 
 
+def watch_parent(args):
+    """In a child build: cancel the child once its coordinator stops.
+
+    Codemagic doesn't run any step of a build that is canceled or times out, so
+    the coordinator can't clean up after itself. Each child checks on its
+    coordinator instead and cancels itself when the coordinator is no longer
+    running, for example because someone canceled it.
+
+    The first check runs in the foreground so that problems such as a missing
+    token show in the build log. Then the watcher moves to the background,
+    logs to --log and the step finishes.
+    """
+    parent = os.environ.get("FAN_OUT_PARENT_BUILD_ID")
+    own = os.environ.get("CM_BUILD_ID")
+    if not parent or not own:
+        log("Not started by a coordinator, nothing to watch.")
+        return
+
+    def check():
+        """Return True when this build should stop."""
+        try:
+            status, resp = request("GET", f"/builds/{parent}")
+        except Exception as err:  # keep watching through network trouble
+            log(f"Checking the coordinator failed ({err})")
+            return False
+        if status != 200:
+            log(f"Checking the coordinator returned HTTP {status}")
+            return False
+        parent_status = resp["data"]["status"]
+        if parent_status not in TERMINAL:
+            return False
+        log(f"Coordinator {parent} is {parent_status}, canceling this build ({own})")
+        if cancel(own):
+            return True
+        log("Canceling this build failed, retrying")
+        return False
+
+    if check():
+        # Wait here for the cancel to stop the build.
+        time.sleep(600)
+        return
+    log(f"Coordinator {parent} is running. Checking every {args.poll}s in the background, log: {args.log}")
+    if os.fork():
+        return
+    os.setsid()
+    with open(args.log, "a") as out:
+        os.dup2(out.fileno(), 1)
+        os.dup2(out.fileno(), 2)
+    while True:
+        time.sleep(args.poll)
+        if check():
+            return
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -385,6 +444,11 @@ def main():
                         help="seconds from start until unfinished children are canceled")
     p_wait.add_argument("--poll", type=int, default=20, help="seconds between status checks")
     p_wait.set_defaults(func=wait)
+
+    p_watch = sub.add_parser("watch-parent", help="in a child build: cancel it when its coordinator stops")
+    p_watch.add_argument("--poll", type=int, default=30, help="seconds between status checks")
+    p_watch.add_argument("--log", default="/tmp/fan-out-watch.log", help="log file of the background watcher")
+    p_watch.set_defaults(func=watch_parent)
 
     args = parser.parse_args()
     args.func(args)
