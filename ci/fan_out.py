@@ -35,6 +35,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import urllib.error
@@ -398,21 +399,21 @@ def watch_parent(args):
         log("Canceling this build failed, retrying")
         return False
 
+    if args.loop:
+        while True:
+            time.sleep(args.poll)
+            if check():
+                return
     if check():
         # Wait here for the cancel to stop the build.
         time.sleep(600)
         return
     log(f"Coordinator {parent} is running. Checking every {args.poll}s in the background, log: {args.log}")
-    if os.fork():
-        return
-    os.setsid()
+    # A new process in its own session keeps running after this step ends.
     with open(args.log, "a") as out:
-        os.dup2(out.fileno(), 1)
-        os.dup2(out.fileno(), 2)
-    while True:
-        time.sleep(args.poll)
-        if check():
-            return
+        subprocess.Popen([sys.executable, os.path.abspath(__file__), "watch-parent", "--loop",
+                          "--poll", str(args.poll), "--log", args.log],
+                         stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -448,6 +449,7 @@ def main():
     p_watch = sub.add_parser("watch-parent", help="in a child build: cancel it when its coordinator stops")
     p_watch.add_argument("--poll", type=int, default=30, help="seconds between status checks")
     p_watch.add_argument("--log", default="/tmp/fan-out-watch.log", help="log file of the background watcher")
+    p_watch.add_argument("--loop", action="store_true", help=argparse.SUPPRESS)
     p_watch.set_defaults(func=watch_parent)
 
     args = parser.parse_args()
