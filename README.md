@@ -16,7 +16,7 @@ Companion to the Codemagic docs page on fan-out / fan-in builds.
 | `ci/fan_out.py` | Coordinator: starts child builds, waits, merges JUnit |
 | `ci/fan-out-plan.json` | Which child builds to start and on which machine |
 | `ci/run_platform_tests.sh` | Runs one platform's tests and collects JUnit XML |
-| `ci/checkout_commit.sh` | Makes a child build test the coordinator's commit |
+| `ci/checkout_commit.sh` | Makes a child build test the same code as the coordinator, including pull request merges |
 
 ## Setup
 
