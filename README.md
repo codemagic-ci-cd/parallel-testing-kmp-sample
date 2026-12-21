@@ -5,7 +5,7 @@ tests run on a Mac at the same time. The coordinator workflow starts the iOS
 build through the Codemagic REST API, runs the Android tests itself and
 publishes one merged JUnit report.
 
-Companion to the Codemagic docs page on fan-out / fan-in builds.
+Companion to the Codemagic docs guide [Parallel testing on multiple machines](https://docs.codemagic.io/yaml-testing/parallel-testing/).
 
 ## Layout
 
