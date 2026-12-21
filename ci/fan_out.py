@@ -20,7 +20,8 @@ Environment:
     CODEMAGIC_API_TOKEN   Codemagic API token (store it as a secret)
     CM_PROJECT_ID         Set by Codemagic. Children are started in the same app.
     CM_BRANCH / CM_TAG    Set by Codemagic. Children are started from the same ref.
-    CM_COMMIT             Set by Codemagic. Passed to children as FAN_OUT_COMMIT.
+    CM_PULL_REQUEST       Set by Codemagic. For pull requests, children are told
+                          how to rebuild the merge the coordinator tested.
     CM_BUILD_ID           Set by Codemagic. In a child, the build that watch-parent
                           cancels when the coordinator stops.
     FAN_OUT_FORWARD_VARS  Optional. Comma-separated names of variables to copy
@@ -152,10 +153,35 @@ def load_plan(path):
     return children
 
 
+def git(*args):
+    return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def tested_code():
+    """Describe the files this build tests, so children can test the same files.
+
+    For pull requests, Codemagic checks out the target branch and merges the
+    pull request into it on the build machine. CM_COMMIT is then the source
+    commit, and the merge commit exists only on this machine, so children get
+    the two commits to merge instead.
+    """
+    try:
+        head = git("rev-parse", "HEAD")
+        tree = git("rev-parse", "HEAD^{tree}")
+        parents = git("rev-list", "--parents", "-n", "1", "HEAD").split()[1:]
+    except (OSError, subprocess.CalledProcessError):
+        return {"FAN_OUT_COMMIT": os.environ.get("CM_COMMIT", "")}
+    code = {"FAN_OUT_COMMIT": head, "FAN_OUT_TREE": tree}
+    if os.environ.get("CM_PULL_REQUEST") == "true" and len(parents) == 2:
+        code["FAN_OUT_MERGE"] = " ".join(parents)
+    return code
+
+
 def start(args):
     app_id = os.environ.get("FAN_OUT_APP_ID") or os.environ["CM_PROJECT_ID"]
     ref = {"tag": os.environ["CM_TAG"]} if os.environ.get("CM_TAG") else {"branch": os.environ["CM_BRANCH"]}
-    commit = os.environ.get("CM_COMMIT", "")
+    code = tested_code()
+    commit = code["FAN_OUT_COMMIT"]
     parent = os.environ.get("CM_BUILD_ID", "local")
     forwarded = {}
     for name in filter(None, os.environ.get("FAN_OUT_FORWARD_VARS", "").split(",")):
@@ -174,10 +200,13 @@ def start(args):
                 child["variables"]["SHARD_FILES"] = " ".join(split[str(index)])
     started = []
     log(f"Starting {len(children)} child build(s) on {ref} at commit {commit or 'unknown'}")
+    if "FAN_OUT_MERGE" in code:
+        log(f"  Pull request merge: children merge {code['FAN_OUT_MERGE'].split()[1]} "
+            f"into {code['FAN_OUT_MERGE'].split()[0]}")
     try:
         for child in children:
             variables = {**forwarded, **child.get("variables", {}),
-                         "FAN_OUT_COMMIT": commit, "FAN_OUT_PARENT_BUILD_ID": parent}
+                         **code, "FAN_OUT_PARENT_BUILD_ID": parent}
             body = {
                 "workflow_id": child["workflow_id"],
                 **ref,
@@ -256,6 +285,11 @@ def count(suite):
     skipped = sum(1 for c in cases if c.find("skipped") is not None)
     duration = sum(float(c.get("time") or 0) for c in cases)
     return len(cases), failures, errors, skipped, duration
+
+
+def fmt_time(seconds):
+    # Unit tests often take milliseconds, which would round to 0.0s.
+    return f"{seconds:.1f}s" if seconds >= 1 else f"{seconds * 1000:.0f}ms"
 
 
 def merge(sources, output):
@@ -346,10 +380,10 @@ def wait(args):
     log("\nResults by build:")
     for source, (tests, failures, errors, skipped, duration) in per_source.items():
         log(f"  {source:<14} tests={tests:<5} failures={failures:<4} errors={errors:<4} "
-            f"skipped={skipped:<4} time={duration:.1f}s")
+            f"skipped={skipped:<4} time={fmt_time(duration)}")
     tests, failures, errors, skipped, duration = totals
     log(f"  {'TOTAL':<14} tests={tests:<5} failures={failures:<4} errors={errors:<4} "
-        f"skipped={skipped:<4} time={duration:.1f}s")
+        f"skipped={skipped:<4} time={fmt_time(duration)}")
     log(f"Merged report: {args.output}")
 
     if failures or errors:
