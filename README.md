@@ -1,4 +1,4 @@
-# Fan-out / fan-in sample: Kotlin Multiplatform tests on two machines
+# Parallel testing sample: Kotlin Multiplatform tests on two machines
 
 A Kotlin Multiplatform module whose Android tests run on Linux while its iOS
 tests run on a Mac at the same time. The coordinator workflow starts the iOS

@@ -1,4 +1,4 @@
-rootProject.name = "fan-out-fan-in-kmp-sample"
+rootProject.name = "parallel-testing-kmp-sample"
 
 pluginManagement {
     repositories {
