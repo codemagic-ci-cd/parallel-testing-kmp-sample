@@ -20,8 +20,9 @@ Environment:
     CODEMAGIC_API_TOKEN   Codemagic API token (store it as a secret)
     CM_PROJECT_ID         Set by Codemagic. Children are started in the same app.
     CM_BRANCH / CM_TAG    Set by Codemagic. Children are started from the same ref.
-    CM_PULL_REQUEST       Set by Codemagic. For pull requests, children are told
-                          how to rebuild the merge the coordinator tested.
+    CM_PULL_REQUEST,      Set by Codemagic. When a pull request build tests a merge
+    CM_COMMIT             commit (HEAD differs from CM_COMMIT, the source commit),
+                          children are told how to make the same merge.
     CM_BUILD_ID           Set by Codemagic. In a child, the build that watch-parent
                           cancels when the coordinator stops.
     FAN_OUT_FORWARD_VARS  Optional. Comma-separated names of variables to copy
@@ -172,7 +173,12 @@ def tested_code():
     except (OSError, subprocess.CalledProcessError):
         return {"FAN_OUT_COMMIT": os.environ.get("CM_COMMIT", "")}
     code = {"FAN_OUT_COMMIT": head, "FAN_OUT_TREE": tree}
-    if os.environ.get("CM_PULL_REQUEST") == "true" and len(parents) == 2:
+    # Codemagic's merge is a fast-forward when the pull request already contains
+    # the target commit. HEAD is then the pull request's own commit, which can
+    # itself be a merge commit, and children can check it out directly.
+    pr_merge = (os.environ.get("CM_PULL_REQUEST") == "true"
+                and head != os.environ.get("CM_COMMIT") and len(parents) == 2)
+    if pr_merge:
         code["FAN_OUT_MERGE"] = " ".join(parents)
     return code
 
@@ -199,7 +205,8 @@ def start(args):
             if index is not None:
                 child["variables"]["SHARD_FILES"] = " ".join(split[str(index)])
     started = []
-    log(f"Starting {len(children)} child build(s) on {ref} at commit {commit or 'unknown'}")
+    log(f"Starting {len(children)} child build(s) on {ref} at commit {commit or 'unknown'} "
+        f"(CM_COMMIT {os.environ.get('CM_COMMIT', 'unset')})")
     if "FAN_OUT_MERGE" in code:
         log(f"  Pull request merge: children merge {code['FAN_OUT_MERGE'].split()[1]} "
             f"into {code['FAN_OUT_MERGE'].split()[0]}")
