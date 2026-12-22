@@ -29,4 +29,4 @@ Companion to the Codemagic docs page on fan-out / fan-in builds.
 `FAN_OUT_FORWARD_VARS=FAIL_ONE_TEST`) makes one common test fail on both
 platforms, to check failure reporting.
 
-<!-- Branch used to check which status checks a pull request gets. Safe to delete. -->
+<!-- Branch used to check pull request status checks and pull request merges. Safe to delete. -->
